@@ -56,8 +56,8 @@ class P1AcceptanceTest {
         assertEquals("17", local.modules().getFirst().compileTarget());
         assertEquals("unknown", local.modules().getFirst().testJdk());
         assertEquals("eclipse-temurin:21.0.5_11-jre", local.modules().getFirst().runtime());
-        assertEquals(1, local.resolvedVersions().size());
-        var dependency = local.resolvedVersions().getFirst();
+        assertEquals(1, local.resolvedVersions().stream().filter(c -> c.scope().equals("compile")).count());
+        var dependency = component(local, ".", "org.jspecify:jspecify:jar");
         assertEquals("org.jspecify:jspecify:jar", dependency.artifact());
         assertEquals("1.0.0", dependency.version());
         assertTrue(dependency.direct());
@@ -156,7 +156,10 @@ class P1AcceptanceTest {
     }
 
     private static Inventory invoke(String name, int exit, String... args) throws Exception {
-        var command = new ArrayList<>(List.of("analyze", "--offline"));
+        var command = new ArrayList<>(List.of("analyze"));
+        if ("offline=true".equals(System.getProperty("fixtures.mode")) || name.equals("1.3-dependency")) {
+            command.add("--offline");
+        }
         command.addAll(List.of(args));
         var out = new ByteArrayOutputStream();
         var err = new ByteArrayOutputStream();
@@ -180,7 +183,7 @@ class P1AcceptanceTest {
         } else {
             assertEquals("analyzed", result.status());
             assertTrue(summary.contains("分析完成"));
-            assertTrue(result.build().offline());
+            assertEquals(command.contains("--offline"), result.build().offline());
         }
         Files.createDirectories(EVIDENCE);
         Files.writeString(EVIDENCE.resolve(name + ".json"), JSON.writerWithDefaultPrettyPrinter().writeValueAsString(result));

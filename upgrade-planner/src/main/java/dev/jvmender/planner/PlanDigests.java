@@ -20,7 +20,7 @@ public final class PlanDigests {
         return digest(plan);
     }
 
-    static String digest(Object value) {
+    public static String digest(Object value) {
         Object canonical = normalize(JSON.convertValue(value, Object.class), "");
         try {
             var sha256 = MessageDigest.getInstance("SHA-256");

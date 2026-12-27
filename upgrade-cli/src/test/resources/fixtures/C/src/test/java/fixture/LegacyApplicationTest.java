@@ -22,11 +22,14 @@ class LegacyApplicationTest {
             HttpURLConnection request = (HttpURLConnection) url.openConnection();
             request.setConnectTimeout(5000);
             request.setReadTimeout(5000);
+            // Larger than Tomcat's default, within the configured 16 KiB request header limit.
+            request.setRequestProperty("X-Legacy", new String(new char[12 * 1024]).replace('\0', 'x'));
             try {
                 assertEquals(200, request.getResponseCode());
                 try (BufferedReader response = new BufferedReader(new InputStreamReader(
                         request.getInputStream(), StandardCharsets.UTF_8))) {
                     assertEquals("GET no-db", response.readLine());
+                    System.out.println("jvmender-probe GET /probe 200 GET no-db");
                 }
             } finally {
                 request.disconnect();

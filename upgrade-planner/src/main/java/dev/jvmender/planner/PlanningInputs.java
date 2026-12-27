@@ -71,7 +71,8 @@ final class PlanningInputs {
             require(m.runtime() != null && m.runtime().matches("[\\w.+/-]+(:[\\w.+-]+)?")
                     && Set.of("unknown", "Dockerfile:FROM").contains(String.valueOf(m.runtimeEvidence())));
             for (var d : m.evidence()) {
-                require(d != null && path(d.file()) && d.line() > 0 && id(d.kind()) && m.coordinates().equals(d.model()));
+                require(d != null && path(d.file()) && d.line() > 0 && id(d.kind()));
+                require(modelReference(d) ? coordinate(d.model()) : m.coordinates().equals(d.model()));
                 require(locator(d.locator()) && validEvidence(d));
             }
         }
@@ -110,9 +111,21 @@ final class PlanningInputs {
         return value != null && value.matches("[\\w.$:*/+{}\\[\\]-]{1,1024}") && !value.contains("://");
     }
 
+    static boolean modelReference(Inventory.Declaration d) {
+        return d.kind().equals("parentVersion") || d.kind().equals("bomVersion");
+    }
+
+    private static boolean modelLocator(Inventory.Declaration d) {
+        if (d.locator().matches("project/(profiles/profile\\[[\\w.+-]+]/)?properties/[\\w.-]+")) return true;
+        if (d.kind().equals("parentVersion")) return d.locator().equals("project/parent/version");
+        String locator = d.locator().replaceFirst("^project/profiles/profile\\[[\\w.+-]+]/", "project/");
+        return locator.equals("project/dependencyManagement/dependencies/dependency[" + d.model() + "]/version");
+    }
+
     private static boolean validEvidence(Inventory.Declaration d) {
         if (d.raw() == null || d.raw().length() > 256) return false;
         return switch (d.kind()) {
+            case "parentVersion", "bomVersion" -> d.raw().matches("[0-9][\\w.+-]{0,127}") && modelLocator(d);
             case "bootParent", "bootPlugin" -> CandidateSelector.fixed(d.raw());
             case "javaTarget", "testJdk" -> d.raw().matches("(1\\.)?[0-9]{1,2}");
             case "servletApi", "sqlApi" -> d.raw().startsWith(d.kind().equals("servletApi") ? "javax.servlet." : "javax.sql.")
@@ -125,7 +138,7 @@ final class PlanningInputs {
         };
     }
 
-    private static boolean coordinate(String value) {
+    static boolean coordinate(String value) {
         return value != null && GA.matcher(value).matches();
     }
 

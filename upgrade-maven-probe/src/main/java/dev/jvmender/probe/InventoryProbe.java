@@ -25,6 +25,7 @@ import javax.xml.transform.TransformerFactory;
 import javax.xml.transform.dom.DOMSource;
 import javax.xml.transform.stream.StreamResult;
 import java.io.File;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
@@ -63,6 +64,7 @@ public final class InventoryProbe extends AbstractMavenLifecycleParticipant {
                 for (Profile profile : project.getActiveProfiles()) profiles.add(profile.getId());
                 module.setAttribute("profiles", String.join(",", profiles));
                 toolchains(project, module);
+                modelReferences(project, module);
 
                 DefaultDependencyResolutionRequest request = new DefaultDependencyResolutionRequest(project, repository);
                 // Reactor artifacts have POMs, but their binaries do not exist before package.
@@ -78,7 +80,10 @@ public final class InventoryProbe extends AbstractMavenLifecycleParticipant {
                     break;
                 }
             }
-            TransformerFactory.newInstance().newTransformer().transform(new DOMSource(doc), new StreamResult(new File(output)));
+            // Some JDK 8 transformers interpret '#' in a temporary path as a URI fragment.
+            try (java.io.OutputStream stream = Files.newOutputStream(Paths.get(output))) {
+                TransformerFactory.newInstance().newTransformer().transform(new DOMSource(doc), new StreamResult(stream));
+            }
         } catch (Exception e) {
             throw new MavenExecutionException("Cannot capture Maven model", e);
         }
@@ -163,6 +168,23 @@ public final class InventoryProbe extends AbstractMavenLifecycleParticipant {
         return path.startsWith(root) ? root.relativize(path).toString().replace(File.separatorChar, '/') : null;
     }
 
+    // Imports disappear from the effective POM. Use Maven's selected model origins,
+    // even for an aggregator with no dependencies of its own.
+    private static void modelReferences(MavenProject project, Element module) {
+        Set<String> models = new TreeSet<>();
+        if (project.getDependencyManagement() != null) {
+            for (Dependency d : project.getDependencyManagement().getDependencies()) {
+                InputLocation version = d.getLocation("version");
+                if (version != null && version.getSource() != null && version.getSource().getModelId() != null) {
+                    models.add(version.getSource().getModelId());
+                }
+            }
+        }
+        for (String id : models) child(module, "managedModel").setAttribute("id", id);
+        org.apache.maven.model.Plugin boot = project.getPlugin("org.springframework.boot:spring-boot-maven-plugin");
+        module.setAttribute("bootPlugin", boot == null || boot.getVersion() == null ? "" : boot.getVersion());
+    }
+
     private void toolchains(MavenProject project, Element module) {
         Properties properties = project.getProperties();
         String target = first(config(project, "compiler", "release"), properties.getProperty("maven.compiler.release"),
@@ -184,10 +206,16 @@ public final class InventoryProbe extends AbstractMavenLifecycleParticipant {
                 }
             }
         }
-        for (MavenProject p = project; p != null && p.getFile() != null; p = p.getParent()) {
-            if (relative(p.getFile().getAbsolutePath()) == null) break;
+        for (MavenProject p = project; p != null; p = p.getParent()) {
+            if (p.getFile() == null || relative(p.getFile().getAbsolutePath()) == null) {
+                module.setAttribute("externalParent", p.getGroupId() + ":" + p.getArtifactId() + ":" + p.getVersion());
+                break;
+            }
             Element parent = child(module, "pom");
             parent.setAttribute("file", relative(p.getFile().getAbsolutePath()));
+            Set<String> profiles = new TreeSet<>();
+            for (Profile profile : p.getActiveProfiles()) profiles.add(profile.getId());
+            parent.setAttribute("profiles", String.join(",", profiles));
         }
     }
 

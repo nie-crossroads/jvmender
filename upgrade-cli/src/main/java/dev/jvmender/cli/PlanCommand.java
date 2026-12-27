@@ -23,7 +23,7 @@ import java.util.List;
 
 @Command(name = "plan", description = "从清单和固定候选快照生成只读升级计划。请指定 --dependency 或 --spring-boot。")
 final class PlanCommand {
-    private static final JsonMapper JSON = JsonMapper.builder()
+    static final JsonMapper JSON = JsonMapper.builder()
             .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, DeserializationFeature.FAIL_ON_TRAILING_TOKENS,
                     DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES)
@@ -64,10 +64,8 @@ final class PlanCommand {
         try {
             Target target = target();
             var source = JSON.readValue(read(inventory), Inventory.class);
-            var catalog = JSON.readerFor(Catalog.class).with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
-                    .<Catalog>readValue(read(candidates));
-            var constraints = JSON.readerFor(Policy.class).with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
-                    .<Policy>readValue(read(policy));
+            var catalog = snapshot(candidates, Catalog.class);
+            var constraints = snapshot(policy, Policy.class);
             plan = new UpgradePlanner().plan(source, target, catalog, constraints);
         } catch (UnrecognizedPropertyException e) {
             plan = UpgradePlanner.rejected("UNKNOWN_FIELD", "输入含未识别字段，无法确认约束是否完整。");
@@ -84,6 +82,11 @@ final class PlanCommand {
             err.printf("[%s] %s %s%n", blocker.code(), blocker.reason(), String.join(" ", blocker.alternatives()));
         }
         return plan.status().equals("review") ? 3 : 0;
+    }
+
+    static <T> T snapshot(Path file, Class<T> type) throws IOException {
+        return JSON.readerFor(type).with(DeserializationFeature.FAIL_ON_MISSING_CREATOR_PROPERTIES)
+                .readValue(read(file));
     }
 
     private static byte[] read(Path file) throws IOException {

@@ -26,6 +26,8 @@
         <module>upgrade-maven-probe</module>
         <module>upgrade-analyzer</module>
         <module>upgrade-planner</module>
+        <module>upgrade-engine</module>
+        <module>upgrade-runner</module>
         <module>upgrade-cli</module>
         <module>upgrade-server</module>
     </modules>

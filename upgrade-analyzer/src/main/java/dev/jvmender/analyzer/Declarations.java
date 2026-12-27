@@ -26,14 +26,25 @@ final class Declarations {
     private static final String COMPILER = PLUGINS + "[org.apache.maven.plugins:maven-compiler-plugin]/configuration/";
     private static final Pattern FRAMEWORK_VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9.-]+)?");
     private static final Pattern JDK_VERSION = Pattern.compile("(1\\.)?[0-9]{1,2}");
+    private static final Pattern PROFILE = Pattern.compile("project/profiles/profile\\[([\\w.+-]+)]/");
     private final Path source;
     private final Map<String, List<Value>> files = new HashMap<>();
     private final List<String> ancestors;
     private final Map<String, Element> properties = new HashMap<>();
+    private final Map<String, List<String>> profiles = new HashMap<>();
+    private final Set<String> managedModels = new HashSet<>();
+    private final String externalParent;
+    private final String bootPlugin;
 
     Declarations(Path source, Element module) {
         this.source = source;
         ancestors = children(module, "pom").stream().map(e -> e.getAttribute("file")).toList();
+        for (Element pom : children(module, "pom")) {
+            profiles.put(pom.getAttribute("file"), Arrays.asList(pom.getAttribute("profiles").split(",")));
+        }
+        for (Element e : children(module, "managedModel")) managedModels.add(e.getAttribute("id"));
+        externalParent = module.getAttribute("externalParent");
+        bootPlugin = module.getAttribute("bootPlugin");
         for (Element p : children(module, "property")) properties.put(p.getAttribute("name"), p);
     }
 
@@ -44,10 +55,16 @@ final class Declarations {
         int best = Integer.MAX_VALUE;
         for (String pom : ancestors) {
             for (Value v : values(pom)) {
+                if (activeImport(pom, v)) {
+                    modelVersion(evidence, "bomVersion", pom, v);
+                } else if (v.locator.equals("project/parent/version") && pom.equals(ancestors.getLast())) {
+                    modelVersion(evidence, "parentVersion", pom, v);
+                }
                 String kind = null;
                 if (FRAMEWORK_VERSION.matcher(v.raw).matches()) {
-                    if (v.locator.equals("project/parent/version") && v.ga.equals(BOOT_PARENT)) kind = "bootParent";
-                    if (v.locator.equals(BOOT_VERSION)) kind = "bootPlugin";
+                    if (v.locator.equals("project/parent/version") && v.ga.equals(BOOT_PARENT)
+                            && externalParent.equals(v.ga + ":" + v.raw)) kind = "bootParent";
+                    if (v.locator.equals(BOOT_VERSION) && bootPlugin.equals(v.raw)) kind = "bootPlugin";
                 } else if (JDK_VERSION.matcher(v.raw).matches()) {
                     if (v.locator.equals(TEST_VERSION) && v.raw.equals(test)) kind = "testJdk";
                     if (v.raw.equals(compile)) {
@@ -63,6 +80,35 @@ final class Declarations {
         }
         if (target != null) evidence.add(target);
         return evidence;
+    }
+
+    private boolean activeImport(String file, Value value) {
+        if (!value.imported) return false;
+        var profile = PROFILE.matcher(value.locator);
+        String prefix = "project/";
+        if (profile.lookingAt()) {
+            if (!profiles.get(file).contains(profile.group(1))) return false;
+            prefix = profile.group();
+        }
+        return value.locator.equals(prefix + "dependencyManagement/dependencies/dependency[" + value.ga + "]/version");
+    }
+
+    // Only an exact local control chain confirmed by Maven is editable. Never
+    // substitute a managed component's version for the BOM's own version.
+    private void modelVersion(List<Declaration> evidence, String kind, String pom, Value value) throws IOException {
+        if (!value.ga.matches("[\\w.-]+:[\\w.-]+")) return;
+        var chain = new ArrayList<Declaration>();
+        add(chain, kind, pom, value.ga, value);
+        for (int i = 1; i < chain.size(); i++) {
+            var ref = PROPERTY.matcher(chain.get(i - 1).raw());
+            if (!ref.matches() || !chain.get(i).locator().endsWith("/properties/" + ref.group(1))) return;
+        }
+        var point = chain.getLast();
+        if (!point.raw().matches("[0-9][\\w.+-]{0,127}")) return;
+        String id = value.ga + ":" + point.raw();
+        if (value.imported ? managedModels.contains(id) : externalParent.equals(id)) {
+            evidence.add(new Declaration(kind, point.file(), value.ga, point.locator(), point.line(), point.raw()));
+        }
     }
 
     // Match the Maven probe's release/target order when multiple declarations hold the same value.
@@ -110,7 +156,7 @@ final class Declarations {
                 String parentFile = null;
                 for (String pom : ancestors) {
                     for (Value v : values(pom)) {
-                        if (v.imported && v.ga.equals(ga(model))) {
+                        if (activeImport(pom, v) && v.ga.equals(ga(model))) {
                             add(result, "import", pom, model, v);
                             return result;
                         }

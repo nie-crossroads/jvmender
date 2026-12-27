@@ -16,6 +16,44 @@ class SourceEvidenceTest {
     @TempDir Path root;
 
     @Test
+    void modelReferencesRequireAnActiveLocalDeclarationAndMavensSelectedVersion() throws Exception {
+        Files.createDirectories(root.resolve("app"));
+        Files.writeString(root.resolve("app/pom.xml"), """
+                <project>
+                  <parent><groupId>g</groupId><artifactId>base</artifactId><version>3.0.1</version></parent>
+                  <profiles>
+                    <profile><id>test</id><dependencyManagement><dependencies>
+                      <dependency><groupId>g</groupId><artifactId>bom</artifactId>
+                        <scope>import</scope><version>1.2.3</version></dependency>
+                    </dependencies></dependencyManagement></profile>
+                    <profile><id>prod</id>
+                      <properties><bom.version>1.2.3</bom.version></properties>
+                      <dependencyManagement><dependencies>
+                        <dependency><groupId>g</groupId><artifactId>bom</artifactId>
+                          <scope>import</scope><version>${bom.version}</version></dependency>
+                        <dependency><groupId>g</groupId><artifactId>other</artifactId>
+                          <scope>import</scope><version>${bom.version}-suffix</version></dependency>
+                      </dependencies></dependencyManagement>
+                    </profile>
+                  </profiles>
+                </project>
+                """);
+        String metadata = """
+                <pom file="app/pom.xml" profiles="prod"/>
+                <property name="bom.version" file="app/pom.xml" line="9"/>
+                <managedModel id="g:bom:1.2.3"/>
+                <managedModel id="g:other:1.2.3"/>
+                """;
+        var references = read(metadata, "externalParent=\"g:base:3.0.1\"").evidence();
+        assertEquals(List.of(
+                new Declaration("parentVersion", "app/pom.xml", "g:base", "project/parent/version", 2, "3.0.1"),
+                new Declaration("bomVersion", "app/pom.xml", "g:bom",
+                        "project/profiles/profile[prod]/properties/bom.version", 9, "1.2.3")), references);
+        assertTrue(read(metadata.replace("g:bom:1.2.3", "g:bom:2.0.0"), "externalParent=\"g:base:3.0.2\"")
+                .evidence().isEmpty());
+    }
+
+    @Test
     void findsExplicitBuildDeclarationsAndOnlyTheActiveProperty() throws Exception {
         Files.createDirectories(root.resolve("app"));
         Files.writeString(root.resolve("app/pom.xml"), """
@@ -43,17 +81,24 @@ class SourceEvidenceTest {
                   </plugins></build>
                 </project>
                 """);
-        var module = read("""
+        String metadata = """
                 <pom file="app/pom.xml"/>
                 <property name="java.version" file="app/pom.xml" line="9"/>
-                """);
-        var evidence = module.evidence();
+                """;
+        String parent = "org.springframework.boot:spring-boot-starter-parent";
+        String resolved = "externalParent=\"" + parent + ":2.5.15\" bootPlugin=\"2.5.15\"";
+        var module = read(metadata, resolved);
+        assertTrue(module.evidence().contains(new Declaration("parentVersion", "app/pom.xml", parent,
+                "project/parent/version", 5, "2.5.15")));
+        var evidence = module.evidence().stream().filter(d -> !d.kind().equals("parentVersion")).toList();
         assertEquals(List.of("bootParent", "javaTarget", "bootPlugin", "testJdk"),
                 evidence.stream().map(Declaration::kind).toList());
         assertEquals(List.of("2.5.15", "1.8", "2.5.15", "8"), evidence.stream().map(Declaration::raw).toList());
         assertEquals(List.of(5, 9, 15, 19), evidence.stream().map(Declaration::line).toList());
         assertEquals("project/profiles/profile[legacy]/properties/java.version", evidence.get(1).locator());
         assertTrue(evidence.stream().allMatch(d -> d.file().equals("app/pom.xml") && d.model().equals("g:app:1")));
+        var mismatch = read(metadata, resolved.replace("2.5.15", "2.7.18"));
+        assertEquals(List.of("javaTarget", "testJdk"), mismatch.evidence().stream().map(Declaration::kind).toList());
     }
 
     @Test
@@ -137,8 +182,12 @@ class SourceEvidenceTest {
     }
 
     private Inventory.Module read(String metadata) throws Exception {
+        return read(metadata, "");
+    }
+
+    private Inventory.Module read(String metadata, String attributes) throws Exception {
         Path report = Files.writeString(root.resolve("report.xml"),
-                "<inventory><module path=\"app\" id=\"g:app:1\" compile=\"1.8\" test=\"8\">"
+                "<inventory><module path=\"app\" id=\"g:app:1\" compile=\"1.8\" test=\"8\" " + attributes + ">"
                         + metadata + "</module></inventory>");
         return new ReportReader(root).read(report, new Analysis.Request(".", null, List.of(), root, true))
                 .modules().getFirst();

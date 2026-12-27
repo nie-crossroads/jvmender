@@ -11,6 +11,11 @@ import static dev.jvmender.planner.Rules.*;
 
 /** Pure planning service. No workspace, Maven invocation, credentials or mutable version lookup. */
 public final class UpgradePlanner implements Planning {
+    /** Check an actual Maven resolution against the version policy. A new dependency has no baseline. */
+    public static boolean allowedResolved(String artifact, String before, String after, Policy policy) {
+        return CandidateSelector.allowedResolved(artifact, before, after, policy);
+    }
+
     @Override
     public Plan plan(Inventory inventory, Target target, Catalog catalog, Policy policy) {
         PlanningInputs.validate(target, catalog, policy);
@@ -49,6 +54,17 @@ public final class UpgradePlanner implements Planning {
                 .filter(c -> c.artifact().startsWith(ga + ":"))
                 .sorted(Comparator.comparing(Inventory.Component::module).thenComparing(Inventory.Component::artifact))
                 .toList();
+        var references = draft.inventory.modules().stream()
+                .filter(m -> m.evidence().stream().anyMatch(d -> PlanningInputs.modelReference(d) && ga.equals(d.model())))
+                .sorted(Comparator.comparing(Inventory.Module::path)).toList();
+        if (!references.isEmpty()) {
+            if (!matches.isEmpty()) {
+                throw blocked("AMBIGUOUS_ARTIFACT", CONTROL, ".", "同一坐标同时用作普通依赖和 POM 引用。",
+                        "请分别核对两种声明的影响范围。");
+            }
+            modelReference(draft, references);
+            return;
+        }
         if (matches.isEmpty()) {
             throw blocked("DEPENDENCY_NOT_FOUND", CONTROL, ".", "清单中找不到目标依赖 " + ga, "检查坐标或启用正确的 profile。");
         }
@@ -62,26 +78,14 @@ public final class UpgradePlanner implements Planning {
             String selected = draft.select(c.module(), ga, c.version(), draft.requested.version());
             draft.selected = new Target(ga, selected, null);
             if (selected.equals(c.version())) continue;
-            if (ga.startsWith("org.springframework.boot:") || ga.startsWith("org.springframework.cloud:")) {
-                throw blocked("FRAMEWORK_TARGET_REQUIRED", CONTROL, c.module(), "框架组件不能脱离兼容矩阵单独升级。",
-                        "使用 --spring-boot 指定统一目标，或人工复核 Cloud 兼容性。");
-            }
+            rejectFramework(ga, c.module());
             var declarations = c.managedBy();
             var point = declarations.getLast();
             if (!localVersion(declarations, ga) || !c.version().equals(point.raw())) {
                 throw blocked("CONTROL_UNCERTAIN", CONTROL, c.module(),
                         "无法把组件版本直接映射到可修改的本地声明。", "检查 BOM、父 POM、上游依赖或组合属性的版本映射。");
             }
-            for (var other : draft.inventory.resolvedVersions()) {
-                if (other.artifact().equals(c.artifact())) continue;
-                if (other.managedBy().stream().anyMatch(d -> d.kind().equals("upstream"))) continue;
-                if (other.managedBy().stream().anyMatch(d -> point.file().equals(d.file())
-                        && point.locator().equals(d.locator()))) {
-                    throw blocked("SHARED_CONTROL", CONTROL, c.module(),
-                            "同一控制点也管理 " + other.module() + " 的 " + other.artifact() + "。",
-                            "核对共用声明的影响范围后再规划。");
-                }
-            }
+            checkShared(draft.inventory, point, ga, c.module());
             controls.add(change(point, point.raw(), selected));
             affected.add(c.module());
         }
@@ -89,6 +93,67 @@ public final class UpgradePlanner implements Planning {
             draft.step("dependency", affected, List.of(POLICY, CONTROL), List.copyOf(controls),
                     List.of("重新解析全部引入路径，核对目标版本及无关组件差异。", "编译受影响模块。"));
         }
+    }
+
+    private static void modelReference(Draft draft, List<Inventory.Module> modules) {
+        String ga = draft.requested.artifact();
+        var controls = new LinkedHashSet<Change>();
+        var affected = new TreeSet<String>();
+        String role = null;
+        for (var module : modules) {
+            var references = module.evidence().stream()
+                    .filter(d -> PlanningInputs.modelReference(d) && ga.equals(d.model())).toList();
+            var point = references.getFirst();
+            if (references.size() != 1 || role != null && !role.equals(point.kind())) {
+                throw blocked("CONTROL_UNCERTAIN", CONTROL, module.path(), "无法唯一定位 " + ga + " 的引用方式。",
+                        "核对重复导入或同时用作 parent 和 BOM 的声明。");
+            }
+            role = point.kind();
+            String selected = draft.select(module.path(), ga, point.raw(), draft.requested.version());
+            draft.selected = new Target(ga, selected, null);
+            if (selected.equals(point.raw())) continue;
+            rejectFramework(ga, module.path());
+            checkShared(draft.inventory, point, ga, module.path());
+            String kind = point.locator().contains("/properties/") ? "property"
+                    : role.equals("parentVersion") ? "parentReference" : "import";
+            controls.add(new Change(kind, point.file(), point.locator(), point.line(), point.raw(), selected));
+            affected.add(module.path());
+        }
+        if (!controls.isEmpty()) {
+            draft.step("pom-reference", affected, List.of(POLICY, CONTROL), List.copyOf(controls),
+                    List.of("核对各模块生效的 parent 或导入 BOM 版本，重新解析被管理的依赖和所有传递路径。"));
+        }
+    }
+
+    private static void rejectFramework(String ga, String module) {
+        if (ga.startsWith("org.springframework.boot:") || ga.startsWith("org.springframework.cloud:")) {
+            throw blocked("FRAMEWORK_TARGET_REQUIRED", CONTROL, module, "框架组件不能脱离兼容矩阵单独升级。",
+                    "使用 --spring-boot 指定统一目标，或人工复核 Cloud 兼容性。");
+        }
+    }
+
+    private static void checkShared(Inventory inventory, Inventory.Declaration point, String ga, String module) {
+        for (var other : inventory.modules()) {
+            if (other.evidence().stream().anyMatch(d -> !ga.equals(d.model()) && sameControl(point, d))) {
+                throw blocked("SHARED_CONTROL", CONTROL, module, "同一控制点还用于其他构建声明。",
+                        "核对共用属性的影响范围后再规划。");
+            }
+        }
+        for (var other : inventory.resolvedVersions()) {
+            if (other.artifact().startsWith(ga + ":")) continue;
+            if (other.managedBy().stream().anyMatch(d -> d.kind().equals("upstream")
+                    || d.kind().equals("import") && d.model() != null && d.model().startsWith(ga + ":")
+                    || d.kind().equals("parentReference") && ga.equals(d.model()))) continue;
+            if (other.managedBy().stream().anyMatch(d -> sameControl(point, d))) {
+                throw blocked("SHARED_CONTROL", CONTROL, module,
+                        "同一控制点也管理 " + other.module() + " 的 " + other.artifact() + "。",
+                        "核对共用声明的影响范围后再规划。");
+            }
+        }
+    }
+
+    private static boolean sameControl(Inventory.Declaration a, Inventory.Declaration b) {
+        return a.file().equals(b.file()) && a.locator().equals(b.locator());
     }
 
     private static boolean localVersion(List<Inventory.Declaration> chain, String ga) {

@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
 
-@Command(name = "jvmender", description = "分析可信 Maven 项目，生成可审查的升级计划。")
+@Command(name = "jvmender", description = "分析可信 Maven 项目，规划升级并在独立副本验证补丁。")
 public final class Jvmender {
     private static final JsonMapper JSON = JsonMapper.builder().enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build();
 
@@ -46,7 +46,9 @@ public final class Jvmender {
     static int run(String[] args, PrintStream stdout, PrintStream stderr) {
         var options = new Analyze();
         var plan = new PlanCommand();
-        var cli = new CommandLine(new Jvmender()).addSubcommand(options).addSubcommand(plan).setExpandAtFiles(false);
+        var apply = new ApplyCommand();
+        var cli = new CommandLine(new Jvmender()).addSubcommand(options).addSubcommand(plan)
+                .addSubcommand(apply).setExpandAtFiles(false);
         Inventory inventory;
         try {
             var parsed = cli.parseArgs(args);
@@ -57,12 +59,16 @@ public final class Jvmender {
             if (parsed.hasSubcommand() && parsed.subcommand().commandSpec().userObject() == plan) {
                 return plan.run(stdout, stderr);
             }
+            if (parsed.hasSubcommand() && parsed.subcommand().commandSpec().userObject() == apply) {
+                return apply.run(stdout, stderr);
+            }
             if (!parsed.hasSubcommand() || options.repository.isBlank()) throw new IllegalArgumentException();
             var request = new Analysis.Request(options.repository, options.ref,
                     options.profiles.stream().distinct().sorted().toList(), options.javaHome, options.offline);
             inventory = new Analysis(new Sources(options.authorized), new MavenAnalyzer()).run(request);
         } catch (CommandLine.ParameterException | IllegalArgumentException e) {
             if (args.length > 0 && args[0].equals("plan")) return PlanCommand.invalid(stdout, stderr);
+            if (args.length > 0 && args[0].equals("apply")) return ApplyCommand.invalid(stdout, stderr);
             inventory = Inventory.failed(null, List.of(), new Inventory.Problem("INVALID_REQUEST", "input", false,
                     ".", "请检查参数，使用 jvmender analyze --help 查看用法。"));
         }

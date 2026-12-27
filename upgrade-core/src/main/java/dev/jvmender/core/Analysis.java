@@ -3,9 +3,6 @@ package dev.jvmender.core;
 import dev.jvmender.core.Inventory.*;
 
 import java.io.IOException;
-import java.nio.file.AccessDeniedException;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -55,33 +52,16 @@ public final class Analysis {
         SourceSnapshot source = null;
         String stage = "source";
         long start = System.nanoTime();
-        try {
-            Path workspace = Files.createTempDirectory("jvmender-");
-            try {
-                source = sources.prepare(request, workspace);
-                checks.add(check(stage, "passed", start));
-                stage = "analyze";
-                start = System.nanoTime();
-                var result = analyzer.analyze(request, workspace);
-                checks.add(check(stage, "passed", start));
-                return new Inventory(1, "analyzed", true, source, result.build(),
-                        result.modules(), result.components(), List.copyOf(checks), null, null);
-            } finally {
-                // Walk without following links, including links created by a build.
-                try (var files = Files.walk(workspace)) {
-                    for (Path file : files.sorted(java.util.Comparator.reverseOrder()).toList()) {
-                        try {
-                            Files.deleteIfExists(file);
-                        } catch (AccessDeniedException e) {
-                            // Git for Windows marks fetched packfiles read-only.
-                            if (!file.startsWith(workspace.resolve("checkout/.git/objects"))
-                                    || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw e;
-                            Files.setAttribute(file, "dos:readonly", false, LinkOption.NOFOLLOW_LINKS);
-                            Files.delete(file);
-                        }
-                    }
-                }
-            }
+        try (var directory = new Workspace()) {
+            Path workspace = directory.path();
+            source = sources.prepare(request, workspace);
+            checks.add(check(stage, "passed", start));
+            stage = "analyze";
+            start = System.nanoTime();
+            var result = analyzer.analyze(request, workspace);
+            checks.add(check(stage, "passed", start));
+            return new Inventory(1, "analyzed", true, source, result.build(),
+                    result.modules(), result.components(), List.copyOf(checks), null, null);
         } catch (Failure e) {
             checks.add(check(stage, "failed", start));
             return Inventory.failed(source, checks, new Problem(e.code, stage, e.retryable, e.module, e.getMessage()));

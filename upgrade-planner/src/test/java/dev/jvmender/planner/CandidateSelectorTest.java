@@ -9,11 +9,30 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static dev.jvmender.planner.CandidateSelector.select;
+import static dev.jvmender.planner.UpgradePlanner.allowedResolved;
 import static org.junit.jupiter.api.Assertions.*;
 
 class CandidateSelectorTest {
     private static final String ARTIFACT = "org.springframework.boot:spring-boot-starter-parent";
     private static final Policy STABLE = policy(false, true);
+
+    @Test
+    void rechecksActualTransitiveChangesAndAdditionsAgainstVersionPolicy() {
+        var constraints = policy(false, false, new VersionRange(ARTIFACT, "3.5.3", null),
+                new VersionRange(ARTIFACT, null, "3.5.10"));
+        assertTrue(allowedResolved(ARTIFACT, null, "3.5.3", constraints));
+        assertTrue(allowedResolved(ARTIFACT, "3.5.9", "3.5.10", constraints));
+        assertFalse(allowedResolved(ARTIFACT, null, "3.5.2", constraints));
+        assertFalse(allowedResolved(ARTIFACT, "3.5.9", "3.5.11", constraints));
+        assertFalse(allowedResolved(ARTIFACT, "3.5.10", "3.5.9", constraints));
+        assertFalse(allowedResolved(ARTIFACT, "2.7.18", "3.5.3", constraints));
+        assertFalse(allowedResolved(ARTIFACT, null, "3.5.4-RC1", constraints));
+        assertTrue(allowedResolved(ARTIFACT, "2.7.18", "3.5.4-RC1", policy(true, true)));
+        assertFalse(allowedResolved(ARTIFACT, null, "3.5.x", STABLE));
+        assertFalse(allowedResolved(ARTIFACT, "unknown", "3.5.3", STABLE));
+        assertFalse(allowedResolved(ARTIFACT, "3.5.10", null, STABLE));
+        assertFalse(allowedResolved(ARTIFACT + ":jar", null, "3.5.2", constraints));
+    }
 
     @Test
     void exactIdentityIsStricterThanMavenPrecedence() {

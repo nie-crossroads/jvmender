@@ -29,6 +29,65 @@ class DependencyPlanTest {
     private final UpgradePlanner planner = new UpgradePlanner();
 
     @Test
+    void inheritedBomIsChangedOnceAtTheRootProperty() {
+        String bom = "org.example:foundation-bom";
+        var reference = new Declaration("bomVersion", "pom.xml", bom,
+                "project/properties/foundation.version", 8, "1.0.0");
+        var component = new Component("api", CODEC + ":jar", "2.3.4", "compile", true,
+                List.of(List.of(CODEC + ":jar:2.3.4")), List.of(
+                new Declaration("bom", null, bom + ":1.0.0", "dependencyManagement/dependencies/dependency[" + CODEC
+                        + "]/version", 12, null),
+                new Declaration("import", "pom.xml", bom + ":1.0.0", MANAGEMENT + bom + "]/version",
+                        19, "${foundation.version}"),
+                new Declaration("property", "pom.xml", ROOT, reference.locator(), 8, "1.0.0")), List.of());
+        var inventory = withReferences(inventory(component), reference);
+        var plan = modelPlan(inventory, bom, "1.0.1", POLICY);
+        assertEquals("planned", plan.status());
+        assertEquals(4, plan.resolvedVersions().size());
+        var step = plan.steps().getFirst();
+        assertEquals("pom-reference", step.id());
+        assertEquals(List.of(".", "api", "smoke", "worker"), step.modules());
+        assertEquals(List.of(new Plan.Change("property", "pom.xml", reference.locator(), 8, "1.0.0", "1.0.1")),
+                step.changes());
+        assertEquals("no_change", modelPlan(inventory, bom, "1.0.0", POLICY).status());
+        review(modelPlan(inventory, bom, "1.0.1", policy(List.of("api/pom.xml"), List.of(), false)));
+        review(planner.plan(inventory, UPGRADE, CATALOG, POLICY));
+    }
+
+    @Test
+    void directReferencesUseTheirOwnCoordinatesAndRejectMixedRolesAndPropertyReuse() {
+        var bom = new Declaration("bomVersion", "pom.xml", "g:bom",
+                MANAGEMENT + "g:bom]/version", 15, "1.0.0");
+        var parent = new Declaration("parentVersion", "pom.xml", "g:parent", "project/parent/version", 4, "1.0.0");
+        var both = withReferences(inventory(), bom, parent);
+        for (var ref : List.of(bom, parent)) {
+            var plan = modelPlan(both, ref.model(), "1.0.1", POLICY);
+            assertEquals("planned", plan.status());
+            assertEquals(List.of(new Plan.Change(ref == bom ? "import" : "parentReference", "pom.xml",
+                    ref.locator(), ref.line(), "1.0.0", "1.0.1")), plan.steps().getFirst().changes());
+        }
+        var mixed = new Declaration("parentVersion", "pom.xml", "g:bom", "project/parent/version", 4, "1.0.0");
+        review(modelPlan(withReferences(inventory(), bom, mixed), "g:bom", "1.0.1", POLICY));
+        var shared = new Declaration("bomVersion", "pom.xml", "g:bom", PROPERTY.locator(), 8, "1.0.0");
+        var reused = withReferences(inventory(inherited("api")), shared);
+        review(modelPlan(reused, "g:bom", "1.0.1", POLICY));
+        review(planner.plan(reused, UPGRADE, CATALOG, POLICY));
+    }
+
+    private Plan modelPlan(Inventory source, String ga, String version, Policy policy) {
+        var catalog = new Catalog(1, "snapshot", List.of(new Candidate(ga, version, "central", true)));
+        return planner.plan(source, new Target(ga, version, null), catalog, policy);
+    }
+
+    private static Inventory withReferences(Inventory source, Declaration... references) {
+        var modules = source.modules().stream().map(m -> new Inventory.Module(m.path(), m.coordinates(),
+                m.activeProfiles(), m.compileTarget(), m.testJdk(), m.testEvidence(), m.runtime(), m.runtimeEvidence(),
+                List.of(references))).toList();
+        return new Inventory(1, "analyzed", true, source.source(), source.build(), modules, source.resolvedVersions(),
+                source.checks(), null, null);
+    }
+
+    @Test
     void directBootDependencyCannotBypassJdkCompatibility() {
         var source = inventory(direct("api", WEB, "2.5.15"));
         review(planner.plan(source, new Target(WEB, "3.5.3", null), CATALOG, POLICY));
