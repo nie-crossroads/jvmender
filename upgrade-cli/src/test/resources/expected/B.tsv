@@ -1,0 +1,8 @@
+# module  artifact  dev  prod  scope  direct  paths (artifactId)
+api  org.slf4j:slf4j-api  1.7.36  2.0.20  compile  true  slf4j-api
+api  org.junit.jupiter:junit-jupiter-api  6.0.3  6.0.3  test  true  junit-jupiter-api
+api  org.junit.platform:junit-platform-commons  6.0.3  6.0.3  test  false  junit-jupiter-api/junit-platform-commons
+api  org.opentest4j:opentest4j  1.3.0  1.3.0  test  false  junit-jupiter-api/opentest4j
+api  org.apiguardian:apiguardian-api  1.1.2  1.1.2  test  false  junit-jupiter-api/apiguardian-api,junit-jupiter-api/junit-platform-commons/apiguardian-api
+api  org.jspecify:jspecify  1.0.0  1.0.0  test  false  junit-jupiter-api/jspecify,junit-jupiter-api/junit-platform-commons/jspecify
+worker  org.slf4j:slf4j-api  2.0.20  2.0.20  runtime  true  slf4j-api

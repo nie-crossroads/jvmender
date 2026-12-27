@@ -1,0 +1,8 @@
+<project xmlns="http://maven.apache.org/POM/4.0.0">
+    <modelVersion>4.0.0</modelVersion>
+    <groupId>fixture</groupId>
+    <artifactId>broken</artifactId>
+    <version>1</version>
+    <packaging>pom</packaging>
+    <modules><module>private-client</module></modules>
+</project>

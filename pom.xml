@@ -21,6 +21,11 @@
         <url>https://github.com/nie-crossroads/jvmender</url>
     </scm>
     <modules>
+        <module>upgrade-core</module>
+        <module>upgrade-git</module>
+        <module>upgrade-maven-probe</module>
+        <module>upgrade-analyzer</module>
+        <module>upgrade-cli</module>
         <module>upgrade-server</module>
     </modules>
     <properties>

@@ -1,0 +1,19 @@
+<component-set>
+    <components>
+        <component>
+            <role>org.apache.maven.AbstractMavenLifecycleParticipant</role>
+            <role-hint>jvmender</role-hint>
+            <implementation>dev.jvmender.probe.InventoryProbe</implementation>
+            <requirements>
+                <requirement>
+                    <role>org.apache.maven.project.ProjectDependenciesResolver</role>
+                    <field-name>resolver</field-name>
+                </requirement>
+                <requirement>
+                    <role>org.apache.maven.rtinfo.RuntimeInformation</role>
+                    <field-name>runtime</field-name>
+                </requirement>
+            </requirements>
+        </component>
+    </components>
+</component-set>

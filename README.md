@@ -1,10 +1,10 @@
 # jvmender
 
-面向 Java 遗留项目的升级工具，规划支持指定版本迁移和每日依赖安全修复。当前完成 **P0 基础工程**。可运行 Maven 集成测试、数据库只读检查和模型列表检查。项目分析、代码迁移、每日任务、Web API、IDE 插件和 AI 修复尚未交付。
+面向 Java 遗留项目的升级工具。**P1 已提供 Maven 项目分析与独立 CLI**，可从可信本地目录或授权 Git 提交生成依赖清单。升级规划、代码迁移、每日任务、Web API、IDE 插件和 AI 修复仍在规划中。
 
 | 想了解的问题 | 阅读入口 |
 | --- | --- |
-| 先做什么，交付后怎么验收 | [P0–P7 功能和验收用例](docs/roadmap.md) · [P0 实测记录](docs/acceptance/P0.md) |
+| 先做什么，交付后怎么验收 | [P0–P7 功能和验收用例](docs/roadmap.md) · [P0 实测记录](docs/acceptance/P0.md) · [P1 实测记录](acceptance/P1.md) |
 | CLI、网站和插件如何共用升级引擎 | [系统架构与 Mermaid 图](docs/architecture.md) |
 | 版本计划、接口、表结构、任务重试如何实现 | [详细技术设计](docs/technical-design.md) |
 | OpenRewrite 内部如何工作，哪些能力可以借鉴 | [参考项目解析与 Mermaid 图](docs/openrewrite-architecture.md) |
@@ -27,7 +27,24 @@
 
 脚本优先使用 `JAVA25_HOME`，其次检查 `JAVA_HOME` 和本机已知的 JDK 25 安装目录。构建结束后恢复原环境。Maven 按[本机 settings.xml](https://maven.apache.org/settings.html) 解析本地仓库、镜像和代理，脚本不覆盖仓库路径。其他平台可用 JDK 25 直接运行 `mvn verify`。
 
-集成测试启动仅监听本机回环地址的临时 PostgreSQL，验证迁移、MyBatis 读写、项目注册防重和活动任务防重。测试结束后关闭临时实例。模型配置测试使用内存样例。常规构建无需云端凭据、Gradle 或 Docker。
+集成测试启动仅监听本机回环地址的临时 PostgreSQL，验证迁移、MyBatis 读写、项目注册防重和活动任务防重。测试结束后关闭临时实例。模型配置测试使用内存样例。P1 测试需要本机 Git，在一次性临时仓库创建固定样例提交，用 Maven 离线解析样例。常规构建无需云端凭据、Gradle 或 Docker。
+
+## 分析 Maven 项目
+
+完成构建后，在根目录运行以下命令。第一条分析单模块样例，第二条启用多模块样例的 `prod` 配置，将 JSON 保存在样例目录外。
+
+```powershell
+.\scripts\jvmender.ps1 analyze --repo .\upgrade-cli\src\test\resources\fixtures\A --offline
+.\scripts\jvmender.ps1 analyze --repo .\upgrade-cli\src\test\resources\fixtures\B --profile prod --offline > .\upgrade-cli\target\inventory.json
+.\scripts\jvmender.ps1 analyze --help
+```
+
+其他平台使用 JDK 25 执行 `java -jar upgrade-cli/target/jvmender.jar analyze --repo . --ref HEAD`。分发时保留 JAR 旁的 `lib/`。CLI 可以独立运行，无需网站、数据库或模型配置。
+
+- **本地源码**。传入可信项目根目录表示授权分析。普通目录按实际复制的文件计算 SHA-256，排除 `.git`、`target`、`.local`、本地私密配置等。Git 工作区有未提交改动时会拒绝默认分析，可用 `--ref HEAD` 明确选择已提交的版本。不要把重定向文件放进待分析的源码目录。
+- **只读 Git**。将确认可信的完整 URI 同时传给 `--repo` 和 `--allow-repo`，通过 `--ref main` 选择分支，或传完整提交 SHA。默认拒绝远程地址，支持无凭据的 HTTPS 与本机 `file:///` 地址。禁用交互认证和重定向，暂不支持子模块、SSH 与私有凭据注入。只在本机 CLI 由操作人授予权限，其他调用方须独立提供授权集合。
+- **构建环境**。目标使用 Maven 3.9.x，沿用本机 settings 和缓存。可用 `--java-home` 指定目标 JDK，`--profile` 可重复或以逗号分隔。`--offline` 仅约束 Maven 依赖访问。分析在临时副本中读取生效模型和依赖图，并执行 `validate`。扩展与插件可能运行代码，独立目录无法隔离恶意项目，仅分析已授权且可信的来源。
+- **结果**。标准输出只含一个 UTF-8 JSON 对象。标准错误显示摘要或诊断。`schemaVersion=1`，`source` 标识快照，`build` 和 `modules` 记录运行 Maven 的 JDK、编译目标、测试配置与镜像线索。缺少依据的版本标为 `unknown`。`resolvedVersions` 按模块列出版本、作用域、入选路径、声明链 `managedBy` 和仲裁记录 `omitted`。只有退出 0、`status=analyzed` 且 `complete=true` 的清单才可供后续规划使用。参数错误退出 2，可重试故障退出 4，其余失败退出 5。失败清单清空模块和组件，并返回结构化 `error`。
 
 ## 检查模型配置
 

@@ -1,0 +1,179 @@
+package dev.jvmender.analyzer;
+
+import dev.jvmender.core.Inventory.Declaration;
+import org.w3c.dom.Element;
+
+import javax.xml.stream.XMLInputFactory;
+import javax.xml.stream.XMLStreamConstants;
+import javax.xml.stream.XMLStreamException;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.regex.Pattern;
+
+import static dev.jvmender.analyzer.ReportReader.children;
+
+/** Maven selects the source and line. The raw POM supplies the expression and structural locator. */
+final class Declarations {
+    private static final Pattern PROPERTY = Pattern.compile("\\$\\{([\\w.-]+)}");
+    private final Path source;
+    private final Map<String, List<Value>> files = new HashMap<>();
+    private final List<String> ancestors;
+    private final Map<String, Element> properties = new HashMap<>();
+
+    Declarations(Path source, Element module) {
+        this.source = source;
+        ancestors = children(module, "pom").stream().map(e -> e.getAttribute("file")).toList();
+        for (Element p : children(module, "property")) properties.put(p.getAttribute("name"), p);
+    }
+
+    List<Declaration> find(Element dependency) throws IOException {
+        var result = new ArrayList<Declaration>();
+        String ga = ga(dependency.getAttribute("id"));
+        for (Element origin : children(dependency, "origin")) {
+            String model = origin.getAttribute("model");
+            String kind = origin.getAttribute("kind");
+            String file = origin.getAttribute("file");
+            int line = Integer.parseInt(origin.getAttribute("line"));
+            if (!file.isEmpty()) {
+                for (Value v : values(file)) {
+                    if (v.line == line && v.ga.equals(ga)) {
+                        String type = kind.equals("direct") && v.locator.contains("/dependencyManagement/")
+                                ? "management" : kind;
+                        add(result, type, file, model, v);
+                        break;
+                    }
+                }
+            }
+            if (result.isEmpty()) {
+                result.add(new Declaration(kind, null, model,
+                        "dependencyManagement/dependencies/dependency[" + ga + "]/version", line, null));
+            }
+            if (kind.equals("bom") || file.isEmpty()) {
+                // External models are read-only. Locate the import or nearest editable parent reference.
+                Value parent = null;
+                String parentFile = null;
+                for (String pom : ancestors) {
+                    for (Value v : values(pom)) {
+                        if (v.imported && v.ga.equals(ga(model))) {
+                            add(result, "import", pom, model, v);
+                            return result;
+                        }
+                        if (v.locator.equals("project/parent/version")) {
+                            parent = v;
+                            parentFile = pom;
+                        }
+                    }
+                }
+                if (parent != null) add(result, "parentReference", parentFile, parent.ga, parent);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private void add(List<Declaration> result, String kind, String file, String model, Value value) throws IOException {
+        result.add(new Declaration(kind, file, model, value.locator, value.line, value.raw));
+        Set<String> visited = new HashSet<>();
+        var queue = new ArrayDeque<String>();
+        queue.add(value.raw);
+        while (!queue.isEmpty()) {
+            var matcher = PROPERTY.matcher(queue.remove());
+            while (matcher.find()) {
+                String name = matcher.group(1);
+                Element p = properties.get(name);
+                if (p == null || !visited.add(name)) continue;
+                String path = p.getAttribute("file");
+                int line = Integer.parseInt(p.getAttribute("line"));
+                for (Value prop : values(path)) {
+                    if (prop.line == line && prop.locator.endsWith("/properties/" + name)) {
+                        result.add(new Declaration("property", path, p.getAttribute("model"),
+                                prop.locator, line, prop.raw));
+                        queue.add(prop.raw);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private static String ga(String id) {
+        String[] parts = id.split(":");
+        return parts[0] + ":" + parts[1];
+    }
+
+    private record Value(int line, String locator, String ga, String raw, boolean imported) {}
+
+    private List<Value> values(String file) throws IOException {
+        if (files.containsKey(file)) return files.get(file);
+        Path pom = source.resolve(file).normalize();
+        if (!pom.toRealPath().startsWith(source.toRealPath())) throw new IOException("External model");
+        var factory = XMLInputFactory.newFactory();
+        factory.setProperty(XMLInputFactory.SUPPORT_DTD, false);
+        factory.setProperty(XMLInputFactory.IS_SUPPORTING_EXTERNAL_ENTITIES, false);
+        var values = new ArrayList<Value>();
+        var stack = new ArrayDeque<Tag>();
+        try (var input = Files.newInputStream(pom)) {
+            var xml = factory.createXMLStreamReader(input);
+            while (xml.hasNext()) {
+                switch (xml.next()) {
+                    case XMLStreamConstants.START_ELEMENT ->
+                            stack.push(new Tag(xml.getLocalName(), xml.getLocation().getLineNumber()));
+                    case XMLStreamConstants.CHARACTERS, XMLStreamConstants.CDATA -> stack.getFirst().text.append(xml.getText());
+                    case XMLStreamConstants.END_ELEMENT -> {
+                        var tag = stack.pop();
+                        if (stack.isEmpty()) continue;
+                        Tag container = stack.getFirst();
+                        String text = tag.text.toString().strip();
+                        switch (tag.name) {
+                            case "id" -> container.id = text;
+                            case "groupId" -> container.group = text;
+                            case "artifactId" -> container.artifact = text;
+                            case "scope" -> container.imported = text.equals("import");
+                            case "version" -> container.version = tag;
+                        }
+                        if (container.name.equals("properties")) {
+                            values.add(new Value(tag.line, locator(stack) + "/" + tag.name, "", safe(text), false));
+                        } else if (tag.version != null && (tag.name.equals("dependency") || tag.name.equals("parent"))) {
+                            String ga = tag.group + ":" + tag.artifact;
+                            String key = tag.name.equals("parent") ? "parent" : "dependency[" + ga + "]";
+                            values.add(new Value(tag.version.line, locator(stack) + "/" + key + "/version", ga,
+                                    safe(tag.version.text.toString().strip()), tag.imported));
+                        }
+                    }
+                    default -> { }
+                }
+            }
+            xml.close();
+        } catch (XMLStreamException e) {
+            throw new IOException(e);
+        }
+        files.put(file, values);
+        return values;
+    }
+
+    private static String safe(String raw) {
+        return raw.matches("[a-zA-Z0-9._+,$\\[\\](){}-]{1,160}") ? raw : "[redacted]";
+    }
+
+    private static String locator(Deque<Tag> stack) {
+        var path = new StringJoiner("/");
+        stack.descendingIterator().forEachRemaining(tag ->
+                path.add(tag.name.equals("profile") ? "profile[" + tag.id + "]" : tag.name));
+        return path.toString();
+    }
+
+    private static final class Tag {
+        final String name;
+        final int line;
+        final StringBuilder text = new StringBuilder();
+        String group, artifact, id;
+        Tag version;
+        boolean imported;
+
+        Tag(String name, int line) {
+            this.name = name;
+            this.line = line;
+        }
+    }
+}
