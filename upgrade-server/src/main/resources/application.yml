@@ -1,0 +1,20 @@
+spring:
+  application:
+    name: jvmender
+  main:
+    web-application-type: none
+    banner-mode: off
+  flyway:
+    enabled: false
+    default-schema: codeupgrade
+    schemas: codeupgrade
+    clean-disabled: true
+    baseline-on-migrate: false
+  datasource:
+    hikari:
+      maximum-pool-size: 3
+      minimum-idle: 0
+      connection-timeout: 15000
+mybatis:
+  configuration:
+    map-underscore-to-camel-case: true

@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+    <parent>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-starter-parent</artifactId>
+        <version>4.1.4</version>
+        <relativePath/>
+    </parent>
+    <groupId>dev.jvmender</groupId>
+    <artifactId>jvmender</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <packaging>pom</packaging>
+    <name>jvmender</name>
+    <description>Java project upgrades and dependency remediation</description>
+    <url>https://github.com/nie-crossroads/jvmender</url>
+    <scm>
+        <connection>scm:git:https://github.com/nie-crossroads/jvmender.git</connection>
+        <url>https://github.com/nie-crossroads/jvmender</url>
+    </scm>
+    <modules>
+        <module>upgrade-server</module>
+    </modules>
+    <properties>
+        <java.version>25</java.version>
+        <mybatis-spring-boot.version>4.1.0</mybatis-spring-boot.version>
+    </properties>
+</project>

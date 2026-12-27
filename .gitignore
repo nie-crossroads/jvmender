@@ -1,0 +1,50 @@
+# Local configuration and credentials
+.local/
+application-local.yml
+application-local.yaml
+application-local.properties
+.env
+.env.*
+!.env.example
+!.env.template
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+
+# Maven and JVM output (keep Maven Wrapper files)
+target/
+*.class
+*.hprof
+hs_err_pid*
+replay_pid*
+dependency-reduced-pom.xml
+pom.xml.versionsBackup
+pom.xml.releaseBackup
+release.properties
+
+# IDEs and optional front-end / plugin builds
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.classpath
+.project
+.settings/
+.gradle/
+/upgrade-plugin/**/build/
+/upgrade-plugin/**/.intellijPlatform/
+node_modules/
+/upgrade-web/dist/
+/upgrade-web/coverage/
+
+# Local diagnostics and OS metadata
+*.log
+*.log.*
+.DS_Store
+Thumbs.db
+
+# 自定义
+docs/
