@@ -13,7 +13,17 @@ public record Inventory(
     public record BuildContext(String mavenVersion, String mavenJdk, String jdkVendor, boolean offline) {}
 
     public record Module(String path, String coordinates, List<String> activeProfiles, String compileTarget,
-                         String testJdk, String testEvidence, String runtime, String runtimeEvidence) {}
+                         String testJdk, String testEvidence, String runtime, String runtimeEvidence,
+                         List<Declaration> evidence) {
+        public Module {
+            evidence = evidence == null ? List.of() : List.copyOf(evidence);
+        }
+
+        public Module(String path, String coordinates, List<String> activeProfiles, String compileTarget,
+                      String testJdk, String testEvidence, String runtime, String runtimeEvidence) {
+            this(path, coordinates, activeProfiles, compileTarget, testJdk, testEvidence, runtime, runtimeEvidence, List.of());
+        }
+    }
 
     public record Component(String module, String artifact, String version, String scope, boolean direct,
                             List<List<String>> paths, List<Declaration> managedBy, List<Omission> omitted) {}

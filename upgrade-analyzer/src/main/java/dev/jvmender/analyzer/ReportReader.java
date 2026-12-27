@@ -11,15 +11,11 @@ import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
 import javax.xml.parsers.ParserConfigurationException;
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.regex.Pattern;
 
 final class ReportReader {
     private static final String UNKNOWN = "unknown";
-    private static final Pattern JAVA_IMAGE = Pattern.compile(
-            "(?i)^FROM\\s+((?:eclipse-temurin|amazoncorretto|openjdk|azul/zulu-openjdk):[0-9][\\w.+_-]*)(?:\\s+AS\\s+\\S+)?$");
     private final Path source;
 
     ReportReader(Path source) {
@@ -52,8 +48,9 @@ final class ReportReader {
             }
             var profiles = Arrays.stream(module.getAttribute("profiles").split(",")).filter(s -> !s.isBlank()).toList();
             active.addAll(profiles);
-            modules.add(toolchain(module, path, profiles));
-            var graph = new Graph(path, new Declarations(source, module));
+            var declarations = new Declarations(source, module);
+            modules.add(toolchain(module, path, profiles, declarations));
+            var graph = new Graph(path, declarations);
             graph.index(module);
             graph.walk(module, List.of(), List.of());
             components.addAll(graph.components());
@@ -67,20 +64,17 @@ final class ReportReader {
         return new Analysis.Result(build, List.copyOf(modules), List.copyOf(components));
     }
 
-    private Inventory.Module toolchain(Element module, String path, List<String> profiles) throws IOException {
-        String runtime = UNKNOWN;
-        Path docker = source.resolve(path).resolve("Dockerfile");
-        if (Files.isRegularFile(docker) && docker.toRealPath().startsWith(source.toRealPath())) {
-            for (String line : Files.readAllLines(docker)) {
-                if (!line.strip().matches("(?i)FROM\\s+.*")) continue;
-                var image = JAVA_IMAGE.matcher(line.strip());
-                runtime = image.matches() ? image.group(1) : UNKNOWN;
-            }
-        }
+    private Inventory.Module toolchain(Element module, String path, List<String> profiles, Declarations declarations)
+            throws IOException {
+        String model = module.getAttribute("id");
+        String compile = version(module, "compile");
         String test = module.hasAttribute("customJvm") ? UNKNOWN : version(module, "test");
-        return new Inventory.Module(path, module.getAttribute("id"), profiles, version(module, "compile"),
+        var evidence = new SourceEvidence(source, path, model).collect(declarations.buildEvidence(model, compile, test));
+        String runtime = evidence.stream().filter(e -> e.kind().equals("runtime"))
+                .map(Declaration::raw).findFirst().orElse(UNKNOWN);
+        return new Inventory.Module(path, model, profiles, compile,
                 test, test.equals(UNKNOWN) ? UNKNOWN : "surefire.jdkToolchain.version",
-                runtime, runtime.equals(UNKNOWN) ? UNKNOWN : "Dockerfile:FROM");
+                runtime, runtime.equals(UNKNOWN) ? UNKNOWN : "Dockerfile:FROM", evidence);
     }
 
     private static String version(Element module, String key) {

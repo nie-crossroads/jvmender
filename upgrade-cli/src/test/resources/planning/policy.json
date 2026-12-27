@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "version": "fixture-policy-1",
+  "allowedRepositories": ["central"],
+  "allowPrerelease": false,
+  "allowMajor": true,
+  "versionRanges": [
+    { "artifact": "org.jspecify:jspecify", "minimum": "1.0.0", "maximum": "1.0.1" },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "minimum": "2.5.15", "maximum": "3.5.12" }
+  ],
+  "allowedPaths": ["pom.xml", "src/main/java/", "src/main/resources/", "Dockerfile"],
+  "requiredModules": ["."],
+  "requireSmokeTest": false
+}

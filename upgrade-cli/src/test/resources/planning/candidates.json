@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "version": "fixture-2026-12-27",
+  "candidates": [
+    { "artifact": "org.jspecify:jspecify", "version": "1.0.1", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "version": "2.7.18", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "version": "3.5.3", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "version": "3.5.9", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "version": "3.5.10", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "version": "3.5.11", "repository": "central", "resolvable": false },
+    { "artifact": "org.springframework.boot:spring-boot-starter-parent", "version": "3.5.12", "repository": "outside", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-maven-plugin", "version": "2.7.18", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-maven-plugin", "version": "3.5.3", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-maven-plugin", "version": "3.5.9", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-maven-plugin", "version": "3.5.10", "repository": "central", "resolvable": true },
+    { "artifact": "org.springframework.boot:spring-boot-maven-plugin", "version": "3.5.11", "repository": "central", "resolvable": false },
+    { "artifact": "org.springframework.boot:spring-boot-maven-plugin", "version": "3.5.12", "repository": "outside", "resolvable": true }
+  ]
+}

@@ -188,7 +188,7 @@ class P1AcceptanceTest {
         return result;
     }
 
-    private static String git(Path directory, String... args) throws Exception {
+    static String git(Path directory, String... args) throws Exception {
         var command = new ArrayList<>(List.of("git", "-c", "core.autocrlf=false", "-c", "core.hooksPath=/dev/null",
                 "-c", "commit.gpgSign=false", "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid"));
         command.addAll(List.of(args));

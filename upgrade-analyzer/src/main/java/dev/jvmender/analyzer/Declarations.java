@@ -17,6 +17,15 @@ import static dev.jvmender.analyzer.ReportReader.children;
 /** Maven selects the source and line. The raw POM supplies the expression and structural locator. */
 final class Declarations {
     private static final Pattern PROPERTY = Pattern.compile("\\$\\{([\\w.-]+)}");
+    private static final String BOOT_PARENT = "org.springframework.boot:spring-boot-starter-parent";
+    private static final String BOOT_PLUGIN = "org.springframework.boot:spring-boot-maven-plugin";
+    private static final String PLUGINS = "project/build/plugins/plugin";
+    private static final String BOOT_VERSION = PLUGINS + "[" + BOOT_PLUGIN + "]/version";
+    private static final String TEST_VERSION = PLUGINS
+            + "[org.apache.maven.plugins:maven-surefire-plugin]/configuration/jdkToolchain/version";
+    private static final String COMPILER = PLUGINS + "[org.apache.maven.plugins:maven-compiler-plugin]/configuration/";
+    private static final Pattern FRAMEWORK_VERSION = Pattern.compile("[0-9]+\\.[0-9]+\\.[0-9]+([.-][A-Za-z0-9.-]+)?");
+    private static final Pattern JDK_VERSION = Pattern.compile("(1\\.)?[0-9]{1,2}");
     private final Path source;
     private final Map<String, List<Value>> files = new HashMap<>();
     private final List<String> ancestors;
@@ -26,6 +35,51 @@ final class Declarations {
         this.source = source;
         ancestors = children(module, "pom").stream().map(e -> e.getAttribute("file")).toList();
         for (Element p : children(module, "property")) properties.put(p.getAttribute("name"), p);
+    }
+
+    /** Keep only concrete, local control points. Maven selects the active property declaration. */
+    List<Declaration> buildEvidence(String model, String compile, String test) throws IOException {
+        List<Declaration> evidence = new ArrayList<>();
+        Declaration target = null;
+        int best = Integer.MAX_VALUE;
+        for (String pom : ancestors) {
+            for (Value v : values(pom)) {
+                String kind = null;
+                if (FRAMEWORK_VERSION.matcher(v.raw).matches()) {
+                    if (v.locator.equals("project/parent/version") && v.ga.equals(BOOT_PARENT)) kind = "bootParent";
+                    if (v.locator.equals(BOOT_VERSION)) kind = "bootPlugin";
+                } else if (JDK_VERSION.matcher(v.raw).matches()) {
+                    if (v.locator.equals(TEST_VERSION) && v.raw.equals(test)) kind = "testJdk";
+                    if (v.raw.equals(compile)) {
+                        int priority = targetPriority(pom, v);
+                        if (priority < best) {
+                            best = priority;
+                            target = new Declaration("javaTarget", pom, model, v.locator, v.line, v.raw);
+                        }
+                    }
+                }
+                if (kind != null) evidence.add(new Declaration(kind, pom, model, v.locator, v.line, v.raw));
+            }
+        }
+        if (target != null) evidence.add(target);
+        return evidence;
+    }
+
+    // Match the Maven probe's release/target order when multiple declarations hold the same value.
+    private int targetPriority(String pom, Value v) {
+        if (v.locator.equals(COMPILER + "release")) return 0;
+        if (v.locator.equals(COMPILER + "target")) return 2;
+        String key = v.locator.substring(v.locator.lastIndexOf('/') + 1);
+        Element chosen = properties.get(key);
+        if (chosen == null || !pom.equals(chosen.getAttribute("file"))
+                || v.line != Integer.parseInt(chosen.getAttribute("line"))
+                || !v.locator.endsWith("/properties/" + key)) return Integer.MAX_VALUE;
+        return switch (key) {
+            case "maven.compiler.release" -> 1;
+            case "maven.compiler.target" -> 3;
+            case "java.version" -> 4;
+            default -> Integer.MAX_VALUE;
+        };
     }
 
     List<Declaration> find(Element dependency) throws IOException {
@@ -134,6 +188,16 @@ final class Declarations {
                         }
                         if (container.name.equals("properties")) {
                             values.add(new Value(tag.line, locator(stack) + "/" + tag.name, "", safe(text), false));
+                        } else if (tag.name.equals("plugin") && locator(stack).equals("project/build/plugins")) {
+                            pluginValue(tag, values);
+                        } else if (tag.name.equals("configuration") && container.name.equals("plugin")) {
+                            container.toolchain = tag.toolchain;
+                            container.target = tag.target;
+                        } else if (tag.name.equals("jdkToolchain") && container.name.equals("configuration")) {
+                            container.toolchain = tag.version;
+                        } else if (container.name.equals("configuration") && (tag.name.equals("release")
+                                || (tag.name.equals("target") && container.target == null))) {
+                            container.target = tag;
                         } else if (tag.version != null && (tag.name.equals("dependency") || tag.name.equals("parent"))) {
                             String ga = tag.group + ":" + tag.artifact;
                             String key = tag.name.equals("parent") ? "parent" : "dependency[" + ga + "]";
@@ -152,6 +216,18 @@ final class Declarations {
         return values;
     }
 
+    private static void pluginValue(Tag plugin, List<Value> values) {
+        String group = plugin.group == null ? "org.apache.maven.plugins" : plugin.group;
+        String key = group + ":" + plugin.artifact;
+        if (key.equals(BOOT_PLUGIN) && plugin.version != null) {
+            values.add(plugin.version.value(BOOT_VERSION));
+        } else if (key.equals("org.apache.maven.plugins:maven-surefire-plugin") && plugin.toolchain != null) {
+            values.add(plugin.toolchain.value(TEST_VERSION));
+        } else if (key.equals("org.apache.maven.plugins:maven-compiler-plugin") && plugin.target != null) {
+            values.add(plugin.target.value(COMPILER + plugin.target.name));
+        }
+    }
+
     private static String safe(String raw) {
         return raw.matches("[a-zA-Z0-9._+,$\\[\\](){}-]{1,160}") ? raw : "[redacted]";
     }
@@ -168,12 +244,16 @@ final class Declarations {
         final int line;
         final StringBuilder text = new StringBuilder();
         String group, artifact, id;
-        Tag version;
+        Tag version, target, toolchain;
         boolean imported;
 
         Tag(String name, int line) {
             this.name = name;
             this.line = line;
+        }
+
+        Value value(String locator) {
+            return new Value(line, locator, "", safe(text.toString().strip()), false);
         }
     }
 }

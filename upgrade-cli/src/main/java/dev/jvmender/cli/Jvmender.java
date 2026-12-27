@@ -15,7 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
 
-@Command(name = "jvmender", description = "分析可信 Maven 项目的独立副本。")
+@Command(name = "jvmender", description = "分析可信 Maven 项目，生成可审查的升级计划。")
 public final class Jvmender {
     private static final JsonMapper JSON = JsonMapper.builder().enable(MapperFeature.SORT_PROPERTIES_ALPHABETICALLY).build();
 
@@ -45,7 +45,8 @@ public final class Jvmender {
 
     static int run(String[] args, PrintStream stdout, PrintStream stderr) {
         var options = new Analyze();
-        var cli = new CommandLine(new Jvmender()).addSubcommand(options).setExpandAtFiles(false);
+        var plan = new PlanCommand();
+        var cli = new CommandLine(new Jvmender()).addSubcommand(options).addSubcommand(plan).setExpandAtFiles(false);
         Inventory inventory;
         try {
             var parsed = cli.parseArgs(args);
@@ -53,11 +54,15 @@ public final class Jvmender {
                 (parsed.hasSubcommand() ? parsed.subcommand() : parsed).commandSpec().commandLine().usage(stdout);
                 return 0;
             }
+            if (parsed.hasSubcommand() && parsed.subcommand().commandSpec().userObject() == plan) {
+                return plan.run(stdout, stderr);
+            }
             if (!parsed.hasSubcommand() || options.repository.isBlank()) throw new IllegalArgumentException();
             var request = new Analysis.Request(options.repository, options.ref,
                     options.profiles.stream().distinct().sorted().toList(), options.javaHome, options.offline);
             inventory = new Analysis(new Sources(options.authorized), new MavenAnalyzer()).run(request);
         } catch (CommandLine.ParameterException | IllegalArgumentException e) {
+            if (args.length > 0 && args[0].equals("plan")) return PlanCommand.invalid(stdout, stderr);
             inventory = Inventory.failed(null, List.of(), new Inventory.Problem("INVALID_REQUEST", "input", false,
                     ".", "请检查参数，使用 jvmender analyze --help 查看用法。"));
         }

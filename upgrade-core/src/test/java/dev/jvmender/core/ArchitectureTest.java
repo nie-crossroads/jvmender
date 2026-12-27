@@ -18,7 +18,8 @@ class ArchitectureTest {
         var forbidden = List.of("java/sql/", "javax/sql/", "java/net/http/", "org/apache/http/",
                 "org/apache/hc/", "okhttp3/", "org/springframework/", "org/mybatis/", "org/apache/ibatis/",
                 "org/postgresql/", "org/openrewrite/", "org/apache/maven/", "dev/jvmender/analyzer/",
-                "dev/jvmender/git/", "dev/jvmender/cli/", "dev/jvmender/server/");
+                "dev/jvmender/git/", "dev/jvmender/cli/", "dev/jvmender/server/", "dev/jvmender/planner/",
+                "tools/jackson/");
         try (var files = Files.walk(Path.of("target/classes"))) {
             var classes = files.filter(f -> f.toString().endsWith(".class")).toList();
             assertFalse(classes.isEmpty());
